@@ -151,6 +151,59 @@ public sealed class SessionStartTests
     }
 
     [Fact]
+    public void Held_people_go_out_a_few_at_a_time_and_never_on_a_later_day()
+    {
+        var clock = new FakeTime();
+        var sessions = new SessionStarts(clock);
+
+        // An outage: one failure, then thirty people during the pause.
+        Assert.True(sessions.ShouldRecord("first@example.org", out var day));
+        sessions.WriteFailed("first@example.org", day);
+        for (var i = 0; i < 30; i++) Assert.False(sessions.ShouldRecord($"p{i}@example.org", out _));
+
+        // One request is never asked to write the whole backlog.
+        clock.Advance(SessionStarts.PauseAfterFailure + TimeSpan.FromSeconds(1));
+        var firstBatch = sessions.TakeDeferred();
+        var secondBatch = sessions.TakeDeferred();
+        Assert.Equal(SessionStarts.MaxPerTake, firstBatch.Count);
+        Assert.Equal(31 - SessionStarts.MaxPerTake, secondBatch.Count);
+        Assert.Empty(firstBatch.Select(h => h.Identity).Intersect(secondBatch.Select(h => h.Identity)));
+
+        // Held past midnight: the event cannot say when it happened, so it is dropped, not written on the wrong day.
+        Assert.True(sessions.ShouldRecord("late@example.org", out var lateDay));
+        sessions.WriteFailed("late@example.org", lateDay);
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.Empty(sessions.TakeDeferred());
+    }
+
+    [Fact]
+    public void A_held_person_who_comes_back_is_written_once_whichever_path_gets_there_first()
+    {
+        var clock = new FakeTime();
+        var sessions = new SessionStarts(clock);
+
+        Assert.True(sessions.ShouldRecord("first@example.org", out var day));
+        sessions.WriteFailed("first@example.org", day);
+        Assert.False(sessions.ShouldRecord("back@example.org", out _));
+        clock.Advance(SessionStarts.PauseAfterFailure + TimeSpan.FromSeconds(1));
+
+        // The two paths race for the same person on many threads: exactly one of them gets to write.
+        var wins = 0;
+        Parallel.For(0, 64, i =>
+        {
+            if (i % 2 == 0)
+            {
+                if (sessions.ShouldRecord("back@example.org", out _)) Interlocked.Increment(ref wins);
+            }
+            else
+            {
+                Interlocked.Add(ref wins, sessions.TakeDeferred().Count(h => h.Identity == "back@example.org"));
+            }
+        });
+        Assert.Equal(1, wins);
+    }
+
+    [Fact]
     public void A_cancelled_write_holds_the_person_without_pausing_anyone()
     {
         var clock = new FakeTime();

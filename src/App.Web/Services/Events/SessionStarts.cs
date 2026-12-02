@@ -15,8 +15,8 @@ namespace App.Web.Services.Events;
 /// the identity and nothing else: no path, no query, no page, nothing a person typed.
 ///
 /// When a write fails, nothing is attempted for <see cref="PauseAfterFailure"/>. People who arrive during the
-/// pause are not dropped: they are held, and written after the next write that succeeds
-/// (<see cref="TakeDeferred"/>). What is still held when the process stops is lost.
+/// pause are not dropped: they are held, and written a few at a time after later writes that succeed
+/// (<see cref="TakeDeferred"/>). What is still held at midnight, or when the process stops, is lost.
 /// </summary>
 public sealed class SessionStarts(TimeProvider clock)
 {
@@ -29,6 +29,9 @@ public sealed class SessionStarts(TimeProvider clock)
 
     private const int MaxRemembered = 100_000;
     private const int MaxDeferred = 5_000;
+
+    /// <summary>How many held people one request may be asked to write.</summary>
+    public const int MaxPerTake = 20;
 
     private readonly ConcurrentDictionary<string, DateOnly> _seen = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateOnly> _deferred = new(StringComparer.OrdinalIgnoreCase);
@@ -50,21 +53,30 @@ public sealed class SessionStarts(TimeProvider clock)
 
         if (_seen.Count >= MaxRemembered) _seen.Clear(); // A bound, not a cache policy: the cost is duplicate events.
 
+        if (!Claim(identity, today)) return false;
+
+        _deferred.TryRemove(identity, out _); // The caller is about to write this person: no second, held copy.
+        return true;
+    }
+
+    /// <summary>
+    /// Marks the identity as recorded for <paramref name="day"/> unless it already is, for that day or a later
+    /// one. One compare-and-set, so of two callers racing for the same person exactly one wins.
+    /// </summary>
+    private bool Claim(string identity, DateOnly day)
+    {
         while (true)
         {
             if (_seen.TryGetValue(identity, out var last))
             {
-                if (last == today) return false;
-                if (_seen.TryUpdate(identity, today, last)) break;
+                if (last >= day) return false;
+                if (_seen.TryUpdate(identity, day, last)) return true;
             }
-            else if (_seen.TryAdd(identity, today))
+            else if (_seen.TryAdd(identity, day))
             {
-                break;
+                return true;
             }
         }
-
-        _deferred.TryRemove(identity, out _); // The caller is about to write this person: no second, held copy.
-        return true;
     }
 
     /// <summary>
@@ -88,22 +100,27 @@ public sealed class SessionStarts(TimeProvider clock)
     }
 
     /// <summary>
-    /// After a write has succeeded: the people held during a pause, each marked as recorded for the day they
-    /// came. The caller writes one event for each, and gives back any it could not write with
-    /// <see cref="WriteFailed"/>.
+    /// After a write has succeeded: some of the people held during a pause, each now marked as recorded. The
+    /// caller writes one event for each, and gives back any it could not write with <see cref="WriteFailed"/>.
+    ///
+    /// At most <see cref="MaxPerTake"/> at a time, so the request that happens to follow an outage is not the
+    /// one that pays for all of it; the rest go out with later first-of-day writes. Only people held TODAY: the
+    /// event has no field for when it happened, so one written after midnight would count on the wrong day.
+    /// Yesterday's are dropped, which is the one case where a visit goes unrecorded.
     /// </summary>
     public IReadOnlyList<(string Identity, DateOnly Day)> TakeDeferred()
     {
         if (_deferred.IsEmpty) return [];
 
+        var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
         var taken = new List<(string, DateOnly)>();
         foreach (var held in _deferred)
         {
+            if (taken.Count >= MaxPerTake) break;
             if (!_deferred.TryRemove(held)) continue;
-            // Already recorded for that day or a later one (they came back after the pause): nothing to write.
-            if (_seen.TryGetValue(held.Key, out var seen) && seen >= held.Value) continue;
-            _seen[held.Key] = held.Value;
-            taken.Add((held.Key, held.Value));
+            if (held.Value != today) continue;
+            // False when they came back after the pause and were recorded in the ordinary way.
+            if (Claim(held.Key, held.Value)) taken.Add((held.Key, held.Value));
         }
         return taken;
     }
