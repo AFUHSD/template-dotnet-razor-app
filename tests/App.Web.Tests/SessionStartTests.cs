@@ -124,6 +124,46 @@ public sealed class SessionStartTests
     }
 
     [Fact]
+    public void People_who_come_only_during_the_pause_are_held_and_written_after_the_next_success()
+    {
+        var clock = new FakeTime();
+        var sessions = new SessionStarts(clock);
+
+        // The store fails on the first person. Two more people come while nothing is being attempted.
+        Assert.True(sessions.ShouldRecord("first@example.org", out var day));
+        sessions.WriteFailed("first@example.org", day);
+        Assert.False(sessions.ShouldRecord("second@example.org", out _));
+        Assert.False(sessions.ShouldRecord("third@example.org", out _));
+        Assert.False(sessions.ShouldRecord("third@example.org", out _));
+
+        // The pause ends. The third person comes back and is written in the ordinary way; after that write
+        // succeeds, the two who never came back are handed over, once.
+        clock.Advance(SessionStarts.PauseAfterFailure + TimeSpan.FromSeconds(1));
+        Assert.True(sessions.ShouldRecord("third@example.org", out _));
+        var held = sessions.TakeDeferred().Select(h => h.Identity).Order().ToList();
+        Assert.Equal(["first@example.org", "second@example.org"], held);
+        Assert.Empty(sessions.TakeDeferred());
+
+        // Everyone is now recorded for the day.
+        Assert.False(sessions.ShouldRecord("first@example.org", out _));
+        Assert.False(sessions.ShouldRecord("second@example.org", out _));
+        Assert.False(sessions.ShouldRecord("third@example.org", out _));
+    }
+
+    [Fact]
+    public void A_cancelled_write_holds_the_person_without_pausing_anyone()
+    {
+        var clock = new FakeTime();
+        var sessions = new SessionStarts(clock);
+
+        Assert.True(sessions.ShouldRecord("gone@example.org", out var day));
+        sessions.NotWritten("gone@example.org", day);
+
+        Assert.True(sessions.ShouldRecord("next@example.org", out _)); // not paused
+        Assert.Equal("gone@example.org", Assert.Single(sessions.TakeDeferred()).Identity);
+    }
+
+    [Fact]
     public async Task A_person_holding_only_some_other_role_is_turned_away_and_gets_no_session_start()
     {
         var events = new RecordingEventLog();

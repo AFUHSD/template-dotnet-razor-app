@@ -60,17 +60,31 @@ public sealed partial class AccessResolutionMiddleware(RequestDelegate next, ILo
         var email = context.User.FindFirstValue(ClaimTypes.Email);
         if (string.IsNullOrWhiteSpace(email) || !sessions.ShouldRecord(email, out var day)) return;
 
-        try
+        // This person first, then anyone held while the store was down. The first failure stops the run and
+        // hands everyone not yet written back, so a store that is still down is asked once.
+        var toWrite = new List<(string Identity, DateOnly Day)> { (email, day) };
+        for (var i = 0; i < toWrite.Count; i++)
         {
-            await events.WriteAsync(new AppEvent(SessionStarts.Action, "Success", email), context.RequestAborted);
-        }
+            try
+            {
+                await events.WriteAsync(new AppEvent(SessionStarts.Action, "Success", toWrite[i].Identity), context.RequestAborted);
+            }
+            catch (OperationCanceledException)
+            {
+                // The browser went away. Nothing is wrong with the store: no pause, just not counted as done.
+                for (var j = i; j < toWrite.Count; j++) sessions.NotWritten(toWrite[j].Identity, toWrite[j].Day);
+                return;
+            }
 #pragma warning disable CA1031 // Deliberate: an event-store failure must not fail the request; it is logged and retried.
-        catch (Exception ex)
+            catch (Exception ex)
 #pragma warning restore CA1031
-        {
-            // A cancelled request is included on purpose: the event was not written, so it must not count as done.
-            sessions.WriteFailed(email, day);
-            if (ex is not OperationCanceledException) LogSessionStartFailed(logger, ex);
+            {
+                for (var j = i; j < toWrite.Count; j++) sessions.WriteFailed(toWrite[j].Identity, toWrite[j].Day);
+                LogSessionStartFailed(logger, ex);
+                return;
+            }
+
+            if (i == 0) toWrite.AddRange(sessions.TakeDeferred());
         }
     }
 
