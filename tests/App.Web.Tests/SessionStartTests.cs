@@ -1,0 +1,174 @@
+using System.Net;
+using App.Web.Services.Access;
+using App.Web.Services.Events;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace App.Web.Tests;
+
+/// <summary>
+/// Usage: a permitted person's first request of the day writes one "session-start" event, through the whole
+/// pipeline. Not one per request, none for a person who is refused, and never at the cost of the page.
+/// </summary>
+public sealed class SessionStartTests
+{
+    private const string Home = "/my-app/";
+
+    private static AppFactory Hosted(IEventLog events, TimeProvider? clock = null) =>
+        new AppFactory().With("PathBase", "my-app").WithServices(services =>
+        {
+            services.AddSingleton(events);
+            if (clock is not null) services.AddSingleton(clock);
+        });
+
+    private static List<AppEvent> Starts(RecordingEventLog events) =>
+        events.Written.Where(e => e.Action == SessionStarts.Action).ToList();
+
+    [Fact]
+    public async Task The_first_request_of_the_day_writes_one_event_and_later_requests_write_none()
+    {
+        var events = new RecordingEventLog();
+        using var factory = Hosted(events);
+        using var client = factory.CreateClient();
+
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(new Uri(Home, UriKind.Relative))).StatusCode);
+        await client.GetAsync(new Uri("/my-app/staff/help", UriKind.Relative));
+
+        var start = Assert.Single(Starts(events));
+        Assert.Equal("Success", start.Status);
+        Assert.Equal("developer@example.org", start.Identity);
+        // The identity and nothing else: no path, no query, nothing a person typed.
+        Assert.Null(start.Detail);
+    }
+
+    [Fact]
+    public async Task A_new_day_writes_a_new_event()
+    {
+        var events = new RecordingEventLog();
+        var clock = new FakeTime();
+        using var factory = Hosted(events, clock);
+        using var client = factory.CreateClient();
+
+        await client.GetAsync(new Uri(Home, UriKind.Relative));
+        clock.Advance(TimeSpan.FromHours(15)); // 23:00 the same day
+        await client.GetAsync(new Uri(Home, UriKind.Relative));
+        Assert.Single(Starts(events));
+
+        clock.Advance(TimeSpan.FromHours(2)); // 01:00 the next day
+        await client.GetAsync(new Uri(Home, UriKind.Relative));
+        Assert.Equal(2, Starts(events).Count);
+    }
+
+    [Fact]
+    public async Task A_person_who_is_refused_gets_no_session_start()
+    {
+        var events = new RecordingEventLog();
+        using var factory = Hosted(events).With("Access:AllowedEmailDomain", "elsewhere.example");
+        using var client = factory.CreateClient(new() { AllowAutoRedirect = false });
+
+        await client.GetAsync(new Uri(Home, UriKind.Relative));
+
+        Assert.Empty(Starts(events));
+        Assert.Contains(events.Written, e => e.Action == "access-denied");
+    }
+
+    [Fact]
+    public async Task A_store_that_is_down_does_not_fail_the_page_and_is_not_asked_on_every_request()
+    {
+        var events = new RecordingEventLog { Failing = true };
+        var clock = new FakeTime();
+        using var factory = Hosted(events, clock);
+        using var client = factory.CreateClient();
+
+        for (var i = 0; i < 4; i++)
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(new Uri(Home, UriKind.Relative))).StatusCode);
+        Assert.Equal(1, events.Attempts);
+
+        // Once the store is back and the pause has passed, the person is recorded after all.
+        events.Failing = false;
+        clock.Advance(SessionStarts.PauseAfterFailure + TimeSpan.FromSeconds(1));
+        await client.GetAsync(new Uri(Home, UriKind.Relative));
+        Assert.Single(Starts(events));
+    }
+
+    [Fact]
+    public void Each_identity_is_recorded_once_a_day_whatever_the_case_of_the_address()
+    {
+        var clock = new FakeTime();
+        var sessions = new SessionStarts(clock);
+
+        Assert.True(sessions.ShouldRecord("person@example.org", out _));
+        Assert.False(sessions.ShouldRecord("PERSON@example.org", out _));
+        Assert.True(sessions.ShouldRecord("other@example.org", out _));
+
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.True(sessions.ShouldRecord("person@example.org", out _));
+        Assert.False(sessions.ShouldRecord("person@example.org", out _));
+    }
+
+    [Fact]
+    public void A_write_that_fails_after_midnight_does_not_erase_the_new_days_mark()
+    {
+        var clock = new FakeTime();
+        var sessions = new SessionStarts(clock);
+
+        // Yesterday's write is still in flight when the person comes back the next day and is recorded.
+        Assert.True(sessions.ShouldRecord("person@example.org", out var yesterday));
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.True(sessions.ShouldRecord("person@example.org", out _));
+
+        // Now yesterday's write fails. Today's mark stands: no second event today, even after the pause.
+        sessions.WriteFailed("person@example.org", yesterday);
+        clock.Advance(SessionStarts.PauseAfterFailure + TimeSpan.FromSeconds(1));
+        Assert.False(sessions.ShouldRecord("person@example.org", out _));
+    }
+
+    [Fact]
+    public async Task A_person_holding_only_some_other_role_is_turned_away_and_gets_no_session_start()
+    {
+        var events = new RecordingEventLog();
+        using var factory = Hosted(events).WithServices(s => s.AddScoped<IAccessResolver, OtherRoleOnly>());
+        using var client = factory.CreateClient(new() { AllowAutoRedirect = false });
+
+        var response = await client.GetAsync(new Uri(Home, UriKind.Relative));
+
+        Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.Empty(Starts(events));
+    }
+
+    private sealed class OtherRoleOnly : IAccessResolver
+    {
+        public Task<IReadOnlyCollection<string>> ResolveRolesAsync(System.Security.Claims.ClaimsPrincipal user, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyCollection<string>>(["report-reader"]);
+    }
+
+    private sealed class RecordingEventLog : IEventLog
+    {
+        private readonly List<AppEvent> _written = [];
+        private int _attempts;
+
+        public bool Failing { get; set; }
+        public int Attempts => _attempts;
+
+        public IReadOnlyList<AppEvent> Written
+        {
+            get { lock (_written) return [.. _written]; }
+        }
+
+        public Task WriteAsync(AppEvent appEvent, CancellationToken ct = default)
+        {
+            if (appEvent.Action == SessionStarts.Action) Interlocked.Increment(ref _attempts);
+            if (Failing) throw new InvalidOperationException("The event store is down.");
+            lock (_written) _written.Add(appEvent);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeTime : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 1, 5, 8, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => _now;
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public void Advance(TimeSpan by) => _now += by;
+    }
+}

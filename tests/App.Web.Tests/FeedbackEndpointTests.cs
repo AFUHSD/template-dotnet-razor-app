@@ -352,6 +352,8 @@ public sealed partial class FeedbackEndpointTests
 
         public Task WriteAsync(AppEvent appEvent, CancellationToken ct = default)
         {
+            // These tests are about the feedback event. The once-a-day usage event has its own (SessionStartTests).
+            if (appEvent.Action == SessionStarts.Action) return Task.CompletedTask;
             lock (_written) _written.Add(appEvent);
             return Task.CompletedTask;
         }

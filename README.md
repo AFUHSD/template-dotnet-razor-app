@@ -18,6 +18,11 @@ Created by Agua Fria Union High School District for our own apps, and written to
   configuration (naming missing **keys**, never values) and SQL reachability, without leaking server names.
 - **Structured logging** through `ILogger` (JSON console outside Development) and an **audit-event sink**
   (`IEventLog`) with a no-op default, ready for your organization's central event store.
+- **Usage you can count** (`Services/Events/SessionStarts.cs`): a permitted person's first request of the day
+  writes one `session-start` event with their identity and nothing else. On a shared sign-in, the sign-in app
+  cannot say which app a person went on to use, and an app that records only changes never shows its readers;
+  this is the one event that does. Count people and days, never rows (a restart can write a second one). If
+  the app lets one person view as another, the event belongs to the person who signed in.
 - **Embedded feedback control** (`Pages/Shared/_Feedback.cshtml`, `Services/Feedback/`): a Feedback button on
   every page that files what the person typed, with the page they were on, as a help-desk ticket through the
   help desk's HTTP intake; or to the diagnostic log until a help desk is configured. Behind a feature flag,
