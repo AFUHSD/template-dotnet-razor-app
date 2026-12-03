@@ -94,6 +94,8 @@ builder.Services.AddSingleton<IEventLog, NoOpEventLog>();
 // to the help desk over HTTP (never a direct database insert: those tickets notify nobody); without one it is
 // written to the diagnostic log, so the control can be tried before the help desk is wired up.
 builder.Services.AddSingleton(TimeProvider.System);
+// Usage: one "session-start" event per person per day, written by AccessResolutionMiddleware.
+builder.Services.AddSingleton<SessionStarts>();
 builder.Services.AddSingleton<FeedbackRateLimiter>();
 var feedback = builder.Configuration.GetSection(FeedbackOptions.SectionName).Get<FeedbackOptions>() ?? new FeedbackOptions();
 if (feedback.IsServiceHubConfigured)

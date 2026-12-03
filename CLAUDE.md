@@ -18,7 +18,7 @@ dotnet run --project src/App.Web        # http://localhost:5080/my-app/ as devel
 - `src/App.Web/Program.cs`: auth (platform cookie, or the Development-only identity), fallback policy, health, PathBase.
 - `Services/Access/`: `IAccessResolver` (per-request roles; `DomainAccessResolver` is the example rule to replace), `AccessResolutionMiddleware`, `DevelopmentAuthenticationHandler`.
 - `Services/Health/`: `/health` (liveness, no checks) and `/health/ready` (`ConfigurationHealthCheck` + `SqlReadinessHealthCheck`).
-- `Services/Events/IEventLog.cs`: audit-event sink; `NoOpEventLog` is the default.
+- `Services/Events/IEventLog.cs`: audit-event sink; `NoOpEventLog` is the default. `SessionStarts`: once per person per day, `AccessResolutionMiddleware` writes a `session-start` event (identity only, no detail) for a permitted person; a failed write never fails the request and pauses attempts for five minutes; people who come during the pause are held and written after the next write that succeeds.
 - `Services/Feedback/`: the embedded feedback control. `FeedbackEndpoints` (`POST /feedback`: flag, anti-forgery header, body cap, PNG check, rate limit), `FeedbackRedactor` (tokens, connection strings, emails, 5-9 digit numbers out of the route and message), `FeedbackRateLimiter`, `IFeedbackSink` with `ServiceHubFeedbackSink` (HTTP intake, never SQL) and `LoggingFeedbackSink` (ILogger, the default; the audit event never carries the message). `Pages/Shared/_Feedback.cshtml` + `wwwroot/js/feedback.js` is the dialog; `_Layout` renders it when `Feedback:Enabled` resolves true (Development only unless set).
 - `Options/`: typed settings. `appsettings.json` = safe defaults only; `appsettings.Example.json` documents every key.
 - `Pages/`: `Index` (example), `Staff/Help` (`/staff/help`), `Denied`, `Error`, `Shared/_Layout`, `Shared/_Feedback`.
@@ -42,6 +42,7 @@ dotnet run --project src/App.Web        # http://localhost:5080/my-app/ as devel
 - Deleting or skipping a test to get green; replacing the example test without adding its replacement.
 - A `#pragma warning disable` or `NoWarn` without a comment saying why.
 - A parallel logging database: implement `IEventLog` against the organization's existing store.
+- Anything in the `session-start` event beyond the identity (a path, a query, a role, a borrowed identity), or writing it on every request.
 
 ## PR evidence bar
 Paste `dotnet build -warnaserror` and `dotnet test` summaries (counts) in the PR. Bug fixes include a test that failed before the fix. UI changes include the accessibility checks above.
