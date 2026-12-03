@@ -69,9 +69,11 @@ public sealed partial class AccessResolutionMiddleware(RequestDelegate next, ILo
             {
                 await events.WriteAsync(new AppEvent(SessionStarts.Action, "Success", toWrite[i].Identity), context.RequestAborted);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
                 // The browser went away. Nothing is wrong with the store: no pause, just not counted as done.
+                // A sink that reports its OWN timeout this way has not been cancelled by the request, and takes
+                // the failure path below like any other store problem.
                 for (var j = i; j < toWrite.Count; j++) sessions.NotWritten(toWrite[j].Identity, toWrite[j].Day);
                 return;
             }
@@ -84,6 +86,7 @@ public sealed partial class AccessResolutionMiddleware(RequestDelegate next, ILo
                 return;
             }
 
+            sessions.Written(toWrite[i].Identity);
             if (i == 0) toWrite.AddRange(sessions.TakeDeferred());
         }
     }

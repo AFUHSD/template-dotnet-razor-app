@@ -80,6 +80,13 @@ public sealed class SessionStarts(TimeProvider clock)
     }
 
     /// <summary>
+    /// The write succeeded. A store that stamps the time itself dates the event when the write finishes, so a
+    /// write that began just before midnight and finished after it is on the new day: that day is marked too,
+    /// or the person's next request would add a second event with the same date.
+    /// </summary>
+    public void Written(string identity) => Claim(identity, DateOnly.FromDateTime(clock.GetLocalNow().DateTime));
+
+    /// <summary>
     /// The write for <paramref name="day"/> failed: hold the person, so they are recorded once the store is
     /// back, and pause. Only that day's mark is removed: a slow write that fails after midnight must not erase
     /// the mark a later request already made, and wrote, for the new day.
@@ -128,6 +135,9 @@ public sealed class SessionStarts(TimeProvider clock)
     private void Hold(string identity, DateOnly day)
     {
         // A bound: beyond it the newest arrivals of a long outage are not held, and are recorded on their next visit.
-        if (_deferred.Count < MaxDeferred) _deferred.TryAdd(identity, day);
+        // Someone already held keeps the LATER of the two days: held from before midnight and back again after it,
+        // it is today's visit that can still be written.
+        if (_deferred.ContainsKey(identity) || _deferred.Count < MaxDeferred)
+            _deferred.AddOrUpdate(identity, day, (_, held) => day > held ? day : held);
     }
 }

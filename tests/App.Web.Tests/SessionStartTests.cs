@@ -204,6 +204,56 @@ public sealed class SessionStartTests
     }
 
     [Fact]
+    public void A_write_that_finishes_after_midnight_counts_for_the_new_day_too()
+    {
+        var clock = new FakeTime();
+        var sessions = new SessionStarts(clock);
+
+        // The write begins at 23:59 and finishes after midnight; the store dates it on the new day.
+        clock.Advance(TimeSpan.FromHours(15) + TimeSpan.FromMinutes(59));
+        Assert.True(sessions.ShouldRecord("person@example.org", out _));
+        clock.Advance(TimeSpan.FromMinutes(2));
+        sessions.Written("person@example.org");
+
+        // So the person's next request that day must not add a second event with the same date.
+        Assert.False(sessions.ShouldRecord("person@example.org", out _));
+    }
+
+    [Fact]
+    public void Someone_held_before_midnight_who_returns_during_the_pause_is_held_for_the_new_day()
+    {
+        var clock = new FakeTime();
+        var sessions = new SessionStarts(clock);
+
+        // 23:58: the write fails. 00:01, still inside the pause: the same person is back.
+        clock.Advance(TimeSpan.FromHours(15) + TimeSpan.FromMinutes(58));
+        Assert.True(sessions.ShouldRecord("person@example.org", out var yesterday));
+        sessions.WriteFailed("person@example.org", yesterday);
+        clock.Advance(TimeSpan.FromMinutes(3));
+        Assert.False(sessions.ShouldRecord("person@example.org", out _));
+
+        // After the pause it is today's visit that is handed over, not dropped with yesterday's.
+        clock.Advance(SessionStarts.PauseAfterFailure);
+        var held = Assert.Single(sessions.TakeDeferred());
+        Assert.Equal(yesterday.AddDays(1), held.Day);
+    }
+
+    [Fact]
+    public async Task A_sink_that_times_out_by_itself_is_a_store_failure_not_a_departed_browser()
+    {
+        var events = new RecordingEventLog { TimingOut = true };
+        var clock = new FakeTime();
+        using var factory = Hosted(events, clock);
+        using var client = factory.CreateClient();
+
+        for (var i = 0; i < 4; i++)
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(new Uri(Home, UriKind.Relative))).StatusCode);
+
+        // Paused after the first attempt, exactly as for any other failure of the store.
+        Assert.Equal(1, events.Attempts);
+    }
+
+    [Fact]
     public void A_cancelled_write_holds_the_person_without_pausing_anyone()
     {
         var clock = new FakeTime();
@@ -241,6 +291,7 @@ public sealed class SessionStartTests
         private int _attempts;
 
         public bool Failing { get; set; }
+        public bool TimingOut { get; set; }
         public int Attempts => _attempts;
 
         public IReadOnlyList<AppEvent> Written
@@ -251,6 +302,7 @@ public sealed class SessionStartTests
         public Task WriteAsync(AppEvent appEvent, CancellationToken ct = default)
         {
             if (appEvent.Action == SessionStarts.Action) Interlocked.Increment(ref _attempts);
+            if (TimingOut) throw new TaskCanceledException("The sink's own timeout.");
             if (Failing) throw new InvalidOperationException("The event store is down.");
             lock (_written) _written.Add(appEvent);
             return Task.CompletedTask;
