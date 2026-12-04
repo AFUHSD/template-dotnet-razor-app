@@ -60,6 +60,12 @@ Created by Agua Fria Union High School District for our own apps, and written to
 8. **Replace the example page and its tests** with your first real page. Never delete a test without adding
    its replacement in the same pull request; CI fails a repo with zero tests.
 9. **Prune `CLAUDE.md`** to your app, and turn on private vulnerability reporting in the repo settings.
+10. **Describe the app in `atlas.json`**: its key (`app:<slug>`), purpose, owning role and the systems it
+    connects to, with the class of data on each line. Every deploy publishes this file to the systems map, so the
+    map stays current without anyone editing it by hand. Write roles, never people, and no host names, addresses,
+    accounts or connection strings: the file is as public as the repo. At AFUHSD the schema is
+    `docs/deployed-manifest.md` in `af-atlas`, and the key must match the app's `atlasKey` in the shared deploy
+    workflow's allow-list, or the deploy is refused.
 
 ## Commands
 

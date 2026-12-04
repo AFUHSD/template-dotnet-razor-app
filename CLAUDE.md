@@ -22,6 +22,7 @@ dotnet run --project src/App.Web        # http://localhost:5080/my-app/ as devel
 - `Services/Feedback/`: the embedded feedback control. `FeedbackEndpoints` (`POST /feedback`: flag, anti-forgery header, body cap, PNG check, rate limit), `FeedbackRedactor` (tokens, connection strings, emails, 5-9 digit numbers out of the route and message), `FeedbackRateLimiter`, `IFeedbackSink` with `ServiceHubFeedbackSink` (HTTP intake, never SQL) and `LoggingFeedbackSink` (ILogger, the default; the audit event never carries the message). `Pages/Shared/_Feedback.cshtml` + `wwwroot/js/feedback.js` is the dialog; `_Layout` renders it when `Feedback:Enabled` resolves true (Development only unless set).
 - `Options/`: typed settings. `appsettings.json` = safe defaults only; `appsettings.Example.json` documents every key.
 - `Pages/`: `Index` (example), `Staff/Help` (`/staff/help`), `Denied`, `Error`, `Shared/_Layout`, `Shared/_Feedback`.
+- `atlas.json`: the app's entry on the organization's systems map (key `app:<slug>`, purpose, owning role, lines with their data class). The shared deploy publishes it on every deploy; keep it true in the PR that adds a database, feed or integration. Roles, never people; no host names.
 - `tests/App.Web.Tests/`: `PageModelDirectiveTests` (static guard), `HealthEndpointTests`, `IndexPageTests`, `Feedback*Tests` (redactor, rate limiter, endpoint through the pipeline, intake wire shape).
 
 ## Conventions

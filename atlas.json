@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "key": "app:my-app",
+  "name": "My App",
+  "kind": "app",
+  "purpose": "One sentence: what the app is for, as a person reads it on the map.",
+  "owner": "Innovation",
+  "authMethod": "Platform sign-in",
+  "criticality": 2,
+  "domain": "Operations",
+  "dataClass": "metadata",
+  "probePath": "/my-app/health/ready",
+  "edges": [
+    { "from": "base:identity", "mechanism": "sign-in" },
+    { "to": "base:apps-host", "mechanism": "hosted-on" },
+    { "to": "base:app-sql", "mechanism": "db", "payloadDescription": "The app's own records", "dataClass": "metadata" },
+    { "to": "base:event-logs", "mechanism": "db", "payloadDescription": "Sign-in and usage events" }
+  ]
+}
