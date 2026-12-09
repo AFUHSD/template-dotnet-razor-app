@@ -17,10 +17,10 @@ concurrency:
 
 jobs:
   ci:
-    uses: AFUHSD/.github/.github/workflows/reusable-afuhsd-ci.yml@main
+    uses: AFUHSD/reusable-ci-workflows/.github/workflows/reusable-afuhsd-ci.yml@main
     with:
       warnings-as-errors: true    # the template builds with zero warnings; keep it that way
       # os: windows               # only if tests need Windows APIs
       # sql-guards: fail          # once every manual-run script is pinned
   security:
-    uses: AFUHSD/.github/.github/workflows/reusable-security-scan.yml@main
+    uses: AFUHSD/reusable-ci-workflows/.github/workflows/reusable-security-scan.yml@main
