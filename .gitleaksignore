@@ -1,0 +1,7 @@
+# One finding, ignored by fingerprint (commit:file:rule:line), approved by the repo owner 2026-12-09.
+# It is the public jwt.io sample token ({"alg":"HS256"} / {"sub":"12345"}, filler signature) that
+# FeedbackRedactorTests used as a fixture from df62dc2 until PR #15, which builds the value at runtime instead.
+# History on main is not rewritten. This pins that one commit and line: any other token-shaped value,
+# anywhere, is still a finding. Add nothing here without the owner's approval.
+# Apps created from this template do not copy this file's fingerprint: it names a commit only this repo has.
+df62dc2a7136458c71f8d2bbdc2afe1a3dd7ab45:tests/App.Web.Tests/FeedbackRedactorTests.cs:jwt:30
