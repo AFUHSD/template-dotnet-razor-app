@@ -141,9 +141,7 @@ public sealed partial class FeedbackEndpointTests
     [Fact]
     public void A_zero_rate_limit_window_is_refused_at_startup_rather_than_silently_disabling_the_limit()
     {
-        using var factory = new AppFactory().With("Feedback:WindowMinutes", "0");
-
-        var ex = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+        var ex = AppFactory.StartupFailure(() => new AppFactory().With("Feedback:WindowMinutes", "0"));
 
         Assert.Contains("Feedback__WindowMinutes", ex.ToString(), StringComparison.Ordinal);
     }
@@ -152,12 +150,11 @@ public sealed partial class FeedbackEndpointTests
     public void A_relative_or_non_http_intake_url_is_refused_at_startup()
     {
         // Codex review on #5: a relative URL selected the HTTP sink and then 500'd on every submission.
-        using var relative = new AppFactory().With("Feedback:ServiceHubIntakeUrl", "api/intake/feedback").With("Feedback:ServiceHubIntakeKey", "k");
-        var ex = Assert.ThrowsAny<Exception>(() => relative.CreateClient());
-        Assert.Contains("Feedback__ServiceHubIntakeUrl", ex.ToString(), StringComparison.Ordinal);
+        var relative = AppFactory.StartupFailure(() => new AppFactory().With("Feedback:ServiceHubIntakeUrl", "api/intake/feedback").With("Feedback:ServiceHubIntakeKey", "k"));
+        Assert.Contains("Feedback__ServiceHubIntakeUrl", relative.ToString(), StringComparison.Ordinal);
 
-        using var file = new AppFactory().With("Feedback:ServiceHubIntakeUrl", "file:///c:/intake").With("Feedback:ServiceHubIntakeKey", "k");
-        Assert.ThrowsAny<Exception>(() => file.CreateClient());
+        var file = AppFactory.StartupFailure(() => new AppFactory().With("Feedback:ServiceHubIntakeUrl", "file:///c:/intake").With("Feedback:ServiceHubIntakeKey", "k"));
+        Assert.Contains("Feedback__ServiceHubIntakeUrl", file.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

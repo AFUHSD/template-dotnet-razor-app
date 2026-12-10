@@ -86,9 +86,7 @@ public sealed partial class IndexPageTests
     [Fact]
     public void The_development_identity_is_refused_outside_Development()
     {
-        using var factory = new AppFactory().InEnvironment("Production").With("Auth:UsePlatformLogin", "false");
-
-        var ex = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+        var ex = AppFactory.StartupFailure(() => new AppFactory().InEnvironment("Production").With("Auth:UsePlatformLogin", "false"));
         Assert.Contains("UsePlatformLogin", ex.ToString(), StringComparison.Ordinal);
     }
 
