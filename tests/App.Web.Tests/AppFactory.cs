@@ -44,4 +44,21 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         foreach (var configure in _services)
             builder.ConfigureTestServices(configure);
     }
+
+    /// <summary>
+    /// Starts the app expecting it to refuse, and returns what it refused with. When the refusal comes from inside
+    /// the host's start (ValidateOnStart), WebApplicationFactory can dispose the host before the real error reaches
+    /// the caller, and the start throws <see cref="ObjectDisposedException"/> instead (af-student-lookup, 2026-12-09:
+    /// about one cold run in ten). That throw still proves the app refused, so the start is tried again until the
+    /// real error comes through.
+    /// </summary>
+    public static Exception StartupFailure(Func<AppFactory> create)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            using var factory = create();
+            var ex = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+            if (ex is not ObjectDisposedException || attempt == 5) return ex;
+        }
+    }
 }
